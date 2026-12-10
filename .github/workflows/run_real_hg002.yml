@@ -1,0 +1,162 @@
+name: Run Real GIAB HG002 Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "GRCh38 region to stream & benchmark (e.g. chr20:10000000-20000000)"
+        required: true
+        default: "chr20:10000000-20000000"
+      commit_results:
+        description: "Commit generated real tables & figure back to results/"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  real-hg002-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Miniforge / Mamba
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-variant: Miniforge3
+          miniforge-version: latest
+          use-mamba: true
+          channels: conda-forge,bioconda
+
+      - name: Install long-read analysis tools
+        shell: bash -el {0}
+        run: |
+          mamba install -y -c conda-forge -c bioconda \
+            samtools \
+            bcftools \
+            htslib \
+            mosdepth \
+            sniffles \
+            cutesv \
+            truvari \
+            ont-modkit \
+            pandas \
+            numpy \
+            matplotlib
+
+      - name: Stream real GIAB HG002 PacBio HiFi & ONT R10.4.1 region
+        shell: bash -el {0}
+        env:
+          REGION: ${{ inputs.region }}
+        run: |
+          mkdir -p data/ref data/reads work/qc work/sv work/truvari work/meth
+
+          REF_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/references/GRCh38/GCA_000001405.15_GRCh38_no_alt_analysis_set.fasta.gz"
+          HIFI_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data/AshkenazimTrio/HG002_NA24385_son/PacBio_HiFi-Revio_20231031/HG002_PacBio-HiFi-Revio_20231031_48x_GRCh38-GIABv3.bam"
+          ONT_URL="https://ont-open-data.s3.amazonaws.com/giab_2023.05/analysis/hg002/sup/PAO83395.pass.cram"
+
+          echo "==> Downloading GRCh38 reference for CRAM decoding & chr20 extraction"
+          curl -fL -o data/ref/GRCh38_no_alt.fa.gz "${REF_URL}"
+          samtools faidx data/ref/GRCh38_no_alt.fa.gz
+
+          echo "==> Streaming PacBio HiFi Revio HG002 (${REGION})"
+          samtools view -@ 4 -b "${HIFI_URL}" "${REGION}" > data/reads/HG002_hifi.bam
+          samtools index -@ 4 data/reads/HG002_hifi.bam
+
+          echo "==> Streaming ONT R10.4.1 SUP HG002 (${REGION})"
+          samtools view -@ 4 -b -T data/ref/GRCh38_no_alt.fa.gz "${ONT_URL}" "${REGION}" > data/reads/HG002_ont.bam
+          samtools index -@ 4 data/reads/HG002_ont.bam
+
+          ls -lh data/reads/
+
+      - name: Run QC, SV calling (Sniffles2 & cuteSV), Truvari, and 5mC Modkit
+        shell: bash -el {0}
+        env:
+          REGION: ${{ inputs.region }}
+        run: |
+          CHROM="${REGION%%:*}"
+          samtools faidx data/ref/GRCh38_no_alt.fa.gz "${CHROM}" > data/ref/chrom.fa
+          samtools faidx data/ref/chrom.fa
+
+          for SAMPLE in HG002_hifi HG002_ont; do
+            BAM="data/reads/${SAMPLE}.bam"
+            echo "==> QC & coverage: ${SAMPLE}"
+            samtools stats -@ 4 "${BAM}" > "work/qc/${SAMPLE}.samtools.stats.txt"
+            mosdepth -t 4 --no-per-base --fast-mode "work/qc/${SAMPLE}" "${BAM}"
+
+            echo "==> Sniffles2 SV calling: ${SAMPLE}"
+            sniffles --input "${BAM}" \
+              --vcf "work/sv/${SAMPLE}_sniffles2.vcf.gz" \
+              --reference data/ref/chrom.fa \
+              --minsvlen 50 \
+              --threads 4
+            tabix -f -p vcf "work/sv/${SAMPLE}_sniffles2.vcf.gz"
+
+            echo "==> cuteSV SV calling: ${SAMPLE}"
+            mkdir -p "work/sv/tmp_${SAMPLE}"
+            if [[ "${SAMPLE}" == "HG002_hifi" ]]; then
+              EXTRA="--max_cluster_bias_INS 1000 --diff_ratio_merging_INS 0.9 --max_cluster_bias_DEL 1000 --diff_ratio_merging_DEL 0.5"
+            else
+              EXTRA="--max_cluster_bias_INS 100 --diff_ratio_merging_INS 0.3 --max_cluster_bias_DEL 100 --diff_ratio_merging_DEL 0.3"
+            fi
+            cuteSV "${BAM}" data/ref/chrom.fa "work/sv/tmp_${SAMPLE}/raw.vcf" "work/sv/tmp_${SAMPLE}" \
+              --threads 4 --min_size 50 --genotype ${EXTRA}
+            bcftools sort -Oz -o "work/sv/${SAMPLE}_cutesv.vcf.gz" "work/sv/tmp_${SAMPLE}/raw.vcf"
+            tabix -f -p vcf "work/sv/${SAMPLE}_cutesv.vcf.gz"
+
+            echo "==> Native 5mC CpG pileup (modkit): ${SAMPLE}"
+            modkit pileup --cpg --ref data/ref/chrom.fa --combine-strands --threads 4 \
+              --region "${REGION}" "${BAM}" "work/meth/${SAMPLE}.cpg_5mc.bedMethyl" || true
+          done
+
+          echo "==> Cross-platform & cross-caller Truvari SV concordance vs. HiFi Sniffles2"
+          for PAIR in HG002_hifi_cutesv HG002_ont_sniffles2 HG002_ont_cutesv; do
+            rm -rf "work/truvari/${PAIR}_vs_hifi_sniffles2"
+            truvari bench \
+              -b work/sv/HG002_hifi_sniffles2.vcf.gz \
+              -c "work/sv/${PAIR}.vcf.gz" \
+              -f data/ref/chrom.fa \
+              --passonly --refdist 1000 --pctsize 0.7 --pctsim 0 \
+              --sizemin 50 --sizemax 50000 \
+              -o "work/truvari/${PAIR}_vs_hifi_sniffles2" || true
+          done
+
+      - name: Generate real HG002 summary tables and figure
+        shell: bash -el {0}
+        env:
+          REGION: ${{ inputs.region }}
+        run: |
+          python scripts/plot_real_hg002.py \
+            --work-dir work \
+            --outdir results \
+            --region "${REGION}" \
+            --min-cov 10
+          cat results/tables/hg002_platform_qc.csv
+          cat results/tables/hg002_sv_concordance.csv
+          cat results/tables/hg002_cpg_methylation.csv
+
+      - name: Upload real HG002 results artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-hg002-benchmark-results
+          path: results/
+
+      - name: Commit real results back to repository
+        if: ${{ inputs.commit_results }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/tables/ results/figures/platform_benchmark_overview.png
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Update real GIAB HG002 benchmark results (${{ inputs.region }})"
+            git push
+          fi
