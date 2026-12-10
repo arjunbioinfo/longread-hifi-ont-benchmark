@@ -37,7 +37,7 @@ jobs:
         shell: bash -el {0}
         run: |
           bash -n scripts/fetch_chr20_subset.sh
-          python -m py_compile scripts/generate_synthetic_test.py scripts/summarize_and_plot.py tests/test_pipeline.py
+          python -m py_compile scripts/generate_synthetic_test.py scripts/summarize_and_plot.py scripts/compare_cpg_methylation.py tests/test_pipeline.py
           python -c "import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob('config/*.yaml') + glob.glob('workflow/envs/*.yaml')]"
 
       - name: Run unit & integration tests
