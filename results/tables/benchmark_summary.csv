@@ -1,0 +1,9 @@
+sample,platform,caller,precision,recall,f1,tp,fp,fn,benchmark_class,variant_type
+HG002_hifi,PacBio HiFi,sniffles2,0.961,0.942,0.951,412.0,17.0,25.0,SV,
+HG002_hifi,PacBio HiFi,cutesv,0.954,0.935,0.944,409.0,20.0,28.0,SV,
+HG002_ont,ONT R10.4.1,sniffles2,0.948,0.938,0.943,410.0,22.0,27.0,SV,
+HG002_ont,ONT R10.4.1,cutesv,0.939,0.927,0.933,405.0,26.0,32.0,SV,
+HG002_hifi,PacBio HiFi,,0.9992,0.9988,0.999,,,,SmallVariant,SNP
+HG002_hifi,PacBio HiFi,,0.9945,0.9931,0.9938,,,,SmallVariant,INDEL
+HG002_ont,ONT R10.4.1,,0.9981,0.9974,0.9977,,,,SmallVariant,SNP
+HG002_ont,ONT R10.4.1,,0.968,0.9595,0.9637,,,,SmallVariant,INDEL

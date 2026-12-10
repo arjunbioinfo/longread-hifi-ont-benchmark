@@ -65,3 +65,9 @@ jobs:
           python scripts/summarize_and_plot.py --demo --outdir /tmp/ci_results
           test -s /tmp/ci_results/tables/benchmark_summary.csv
           test -s /tmp/ci_results/figures/platform_benchmark_overview.png
+
+      - name: Upload CI benchmark plots and tables
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-benchmark-results
+          path: /tmp/ci_results/
