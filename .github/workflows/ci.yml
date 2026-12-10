@@ -24,15 +24,14 @@ jobs:
       - name: Install CI validation tools
         shell: bash -el {0}
         run: |
-          mamba install -y \
-            python=3.11 \
-            snakemake=8.25.5 \
-            samtools=1.21 \
-            minimap2=2.28 \
-            mosdepth=0.3.9 \
-            pandas=2.2.3 \
-            matplotlib=3.9.2 \
-            pyyaml=6.0.2
+          mamba install -y -c conda-forge -c bioconda \
+            "snakemake>=8" \
+            samtools \
+            minimap2 \
+            mosdepth \
+            pandas \
+            matplotlib \
+            pyyaml
 
       - name: Validate shell & Python syntax and YAML configs
         shell: bash -el {0}

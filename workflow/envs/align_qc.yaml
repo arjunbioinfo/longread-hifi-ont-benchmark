@@ -3,7 +3,7 @@ channels:
   - conda-forge
   - bioconda
 dependencies:
-  - minimap2=2.28
-  - samtools=1.21
-  - mosdepth=0.3.9
-  - nanoplot=1.43.0
+  - minimap2>=2.26
+  - samtools>=1.19
+  - mosdepth>=0.3.8
+  - nanoplot>=1.42.0
