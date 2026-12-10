@@ -1,0 +1,40 @@
+# Snakemake & Conda runtime
+.snakemake/
+logs/
+benchmarks/
+
+# Large bioinformatics inputs & intermediates
+data/
+work/
+tests/synthetic_data/
+*.bam
+*.bam.bai
+*.cram
+*.cram.crai
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.fasta
+*.fasta.fai
+*.fa
+*.fa.fai
+*.fna
+*.fna.gz
+*.pod5
+*.fast5
+*.vcf.gz
+*.vcf.gz.tbi
+*.bcf
+*.bed.gz
+*.bed.gz.tbi
+*.bedMethyl
+*.bw
+*.bigWig
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+.ipynb_checkpoints/

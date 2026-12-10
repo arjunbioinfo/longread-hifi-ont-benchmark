@@ -1,0 +1,34 @@
+# Lightweight CI configuration pointing to synthetic 20 kb test data
+
+samples_tsv: "config/samples.ci.tsv"
+region: "chr20_syn"
+
+reference:
+  fasta: "tests/synthetic_data/ref/chr20_syn.fa"
+  tandem_repeats_bed: "tests/synthetic_data/truth/HG002_syn_sv_truth.bed"
+
+truth_sets:
+  small_v421_vcf: "tests/synthetic_data/truth/HG002_syn_small_truth.vcf.gz"
+  small_v421_bed: "tests/synthetic_data/truth/HG002_syn_small_truth.bed"
+  cmrg_small_vcf: "tests/synthetic_data/truth/HG002_syn_small_truth.vcf.gz"
+  cmrg_small_bed: "tests/synthetic_data/truth/HG002_syn_small_truth.bed"
+  cmrg_sv_vcf: "tests/synthetic_data/truth/HG002_syn_sv_truth.vcf.gz"
+  cmrg_sv_bed: "tests/synthetic_data/truth/HG002_syn_sv_truth.bed"
+
+params:
+  threads: 2
+  sv_min_length: 50
+  sv_callers:
+    - "sniffles2"
+    - "cutesv"
+  clair3:
+    hifi_model: "hifi_revio"
+    ont_model: "r1041_e82_400bps_sup_v500"
+  truvari:
+    refdist: 1000
+    pctsize: 0.7
+    pctsim: 0.7
+    sizemin: 50
+    sizemax: 50000
+  methylation:
+    min_coverage: 5

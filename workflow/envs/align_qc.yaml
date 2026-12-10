@@ -1,0 +1,9 @@
+name: lr-align-qc
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - minimap2=2.28
+  - samtools=1.21
+  - mosdepth=0.3.9
+  - nanoplot=1.43.0

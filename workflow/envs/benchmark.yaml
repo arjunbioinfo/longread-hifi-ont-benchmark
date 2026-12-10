@@ -1,0 +1,14 @@
+name: lr-benchmark
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.11
+  - truvari=4.2.2
+  - hap.py=0.3.15
+  - rtg-tools=3.12.1
+  - pandas=2.2.3
+  - numpy=1.26.4
+  - matplotlib=3.9.2
+  - seaborn=0.13.2
+  - pyyaml=6.0.2

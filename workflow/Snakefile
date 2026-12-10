@@ -1,0 +1,36 @@
+import csv
+from pathlib import Path
+
+configfile: "config/config.yaml"
+
+SAMPLES = {}
+with open(config["samples_tsv"], newline="") as fh:
+    for row in csv.DictReader(fh, delimiter="\t"):
+        SAMPLES[row["sample_id"]] = row
+
+SAMPLE_IDS = list(SAMPLES.keys())
+SV_CALLERS = config["params"]["sv_callers"]
+
+include: "rules/qc_align.smk"
+include: "rules/variants_phase.smk"
+include: "rules/methylation.smk"
+include: "rules/benchmark.smk"
+
+
+rule all:
+    input:
+        expand("work/qc/{sample}/NanoPlot-report.html", sample=SAMPLE_IDS),
+        expand("work/qc/{sample}/{sample}.mosdepth.summary.txt", sample=SAMPLE_IDS),
+        expand("work/phasing/{sample}/{sample}.whatshap.stats.tsv", sample=SAMPLE_IDS),
+        expand(
+            "work/benchmark/truvari/{sample}_{caller}/summary.json",
+            sample=SAMPLE_IDS,
+            caller=SV_CALLERS,
+        ),
+        expand(
+            "work/benchmark/happy/{sample}/{sample}.summary.csv",
+            sample=SAMPLE_IDS,
+        ),
+        "work/methylation/hifi_vs_ont_cpg_concordance.tsv",
+        "results/tables/benchmark_summary.csv",
+        "results/figures/platform_benchmark_overview.png",

@@ -1,0 +1,11 @@
+name: lr-variants
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - clair3=1.0.10
+  - whatshap=2.3
+  - sniffles=2.4
+  - cutesv=2.1.1
+  - samtools=1.21
+  - htslib=1.21

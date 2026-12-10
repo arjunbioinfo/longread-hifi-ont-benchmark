@@ -1,0 +1,36 @@
+# Configuration for longread-hifi-ont-benchmark (GIAB HG002)
+
+samples_tsv: "config/samples.tsv"
+
+# Target genomic region for fast, reproducible execution ("chr20" or "chr20:1000000-2000000" for smoke tests)
+region: "chr20"
+
+reference:
+  fasta: "data/ref/GRCh38_chr20.fa"
+  tandem_repeats_bed: "data/ref/human_GRCh38_no_alt_analysis_set.trf.bed"
+
+truth_sets:
+  small_v421_vcf: "data/truth/HG002_GRCh38_1_22_v4.2.1_benchmark.chr20.vcf.gz"
+  small_v421_bed: "data/truth/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.chr20.bed"
+  cmrg_small_vcf: "data/truth/HG002_GRCh38_CMRG_smallvar_v1.00.chr20.vcf.gz"
+  cmrg_small_bed: "data/truth/HG002_GRCh38_CMRG_smallvar_v1.00.chr20.bed"
+  cmrg_sv_vcf: "data/truth/HG002_GRCh38_CMRG_SV_v1.00.chr20.vcf.gz"
+  cmrg_sv_bed: "data/truth/HG002_GRCh38_CMRG_SV_v1.00.chr20.bed"
+
+params:
+  threads: 8
+  sv_min_length: 50
+  sv_callers:
+    - "sniffles2"
+    - "cutesv"
+  clair3:
+    hifi_model: "hifi_revio"
+    ont_model: "r1041_e82_400bps_sup_v500"
+  truvari:
+    refdist: 1000
+    pctsize: 0.7
+    pctsim: 0.7
+    sizemin: 50
+    sizemax: 50000
+  methylation:
+    min_coverage: 10
