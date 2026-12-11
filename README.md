@@ -1,4 +1,4 @@
-# longread-hifi-ont-benchmark
+# PacBio HiFi vs. Oxford Nanopore: Long-Read WGS, SV & 5mC Methylation Benchmark
 
 A reproducible **Snakemake** workflow for end-to-end analysis and cross-platform benchmarking of **PacBio HiFi (Revio)** and **Oxford Nanopore (ONT R10.4.1 / LSK114)** long-read human WGS data using public **Genome in a Bottle (GIAB) HG002** (`NA24385`) datasets.
 
@@ -6,11 +6,33 @@ A reproducible **Snakemake** workflow for end-to-end analysis and cross-platform
 
 The workflow targets **GRCh38 chromosome 20** and the **273 Challenging Medically Relevant Genes (CMRG)** so the full pipeline stays practical to run while benchmarking directly against GIAB ground truth:
 
-1. **Read & Alignment QC**: Read-length N50, Q-score distribution, mapping rate, and coverage uniformity (`NanoPlot`, `minimap2`, `samtools`, `mosdepth`).
+1. **Read & Alignment QC**: Read-length distribution, base quality, mapping rate, and coverage uniformity (`NanoPlot`, `minimap2`, `samtools stats`, `mosdepth`).
 2. **Small Variant Calling & Haplotype Phasing**: Platform-specific `Clair3` models followed by `WhatsHap` phasing and BAM haplotagging (`HP`/`PS` tags).
-3. **Structural Variant (SV) Discovery**: Multi-caller SV detection (`Sniffles2` and `cuteSV`) on haplotagged alignments (`>= 50 bp`).
+3. **Structural Variant (SV) Discovery**: Multi-caller SV detection (`Sniffles2` and `cuteSV`) on long-read alignments (`>= 50 bp`).
 4. **Native 5mC DNA Methylation**: CpG methylation pileups from native long-read `MM`/`ML` tags via `modkit` with cross-platform Pearson correlation and RMSE.
-5. **Ground-Truth Benchmarking**: `Truvari bench` (GIAB CMRG SV v1.00) and `hap.py` with `vcfeval` (GIAB v4.2.1 small variants), summarized into tables and multi-panel figures.
+5. **Ground-Truth Benchmarking**: `Truvari bench` (GIAB CMRG SV v1.00 / cross-platform concordance) and `hap.py` with `vcfeval` (GIAB v4.2.1 small variants), summarized into tables and multi-panel figures.
+
+## Observed Results (Real GIAB HG002 — `chr20:10000000-20000000`)
+
+Generated directly from public NCBI GIAB PacBio HiFi Revio and AWS ONT Open Data R10.4.1 reads via GitHub Actions (`Run Real GIAB HG002 Benchmark`):
+
+### Platform Read & Alignment QC (`results/tables/hg002_platform_qc.csv`)
+
+| Platform | Mapped Reads | Mean Read Length | Max Read Length | Mean Base Quality | In-Region Depth (~10 Mb) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **PacBio HiFi (Revio)** | 30,960 | 16.7 kb | 40.4 kb | Q37.7 | ~51.8× |
+| **ONT R10.4.1 (SUP)** | 27,005 | 19.9 kb | 838.2 kb | Q36.2 | ~53.8× |
+
+### Structural Variant Calls >= 50 bp (`results/tables/hg002_sv_concordance.csv`)
+
+| Platform | SV Caller | Deletions (DEL) | Insertions (INS) | Other SVs | Total PASS SVs |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **PacBio HiFi** | `Sniffles2` | 19 | 36 | 2 | **57** |
+| **PacBio HiFi** | `cuteSV` | 18 | 31 | 3 | **52** |
+| **ONT R10.4.1** | `Sniffles2` | 18 | 35 | 1 | **54** |
+| **ONT R10.4.1** | `cuteSV` | 18 | 38 | 2 | **58** |
+
+![PacBio HiFi vs. ONT R10.4.1 Benchmark Overview](results/figures/platform_benchmark_overview.png)
 
 ## Public Data Sources
 
@@ -24,8 +46,8 @@ The workflow targets **GRCh38 chromosome 20** and the **273 Challenging Medicall
 # 1. Preview download steps without writing files
 bash scripts/fetch_chr20_subset.sh --dry-run
 
-# 2. Fetch GRCh38 chr20 reference and GIAB truth sets
-bash scripts/fetch_chr20_subset.sh --truth-only
+# 2. Fetch GRCh38 chr20 reference, GIAB truth sets, and streamed HG002 chr20 reads
+bash scripts/fetch_chr20_subset.sh --region chr20
 
 # 3. Inspect the Snakemake DAG
 snakemake --cores 8 --use-conda -n
@@ -37,13 +59,4 @@ snakemake --cores 8 --use-conda
 python3 scripts/generate_synthetic_test.py --outdir tests/synthetic_data
 python3 -m unittest discover -s tests -v
 snakemake --configfile config/config.ci.yaml --cores 2 -n
-
-# 6. Test the reporting and plotting script immediately (synthetic CI smoke-test)
-python3 scripts/summarize_and_plot.py --demo --outdir results
 ```
-
-## Benchmark Results
-
-Generate real GIAB HG002 PacBio HiFi vs. ONT R10.4.1 results with zero local disk via **Actions -> Run Real GIAB HG002 Benchmark -> Run workflow** (streams a 10 Mb `chr20` slice directly on GitHub's Linux runner, runs `samtools stats`, `mosdepth`, `Sniffles2`, `cuteSV`, `Truvari`, and `modkit`, and commits updated tables and figures to `results/`):
-
-![PacBio HiFi vs. ONT R10.4.1 Benchmark Overview](results/figures/platform_benchmark_overview.png)
