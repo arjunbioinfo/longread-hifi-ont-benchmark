@@ -1,0 +1,3 @@
+sample,platform,region,reads_mapped,avg_read_length_bp,max_read_length_bp,avg_base_quality,mean_depth_x
+HG002_hifi,PacBio HiFi,chr20:10000000-20000000,30960,16737.0,40449,37.7,8.03
+HG002_ont,ONT R10.4.1,chr20:10000000-20000000,27005,19915.0,838150,36.2,8.32

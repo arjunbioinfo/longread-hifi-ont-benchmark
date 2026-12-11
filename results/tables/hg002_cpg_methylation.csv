@@ -1,0 +1,2 @@
+region,min_coverage,n_shared_cpgs,pearson_r,rmse_pct
+chr20:10000000-20000000,10,0,,

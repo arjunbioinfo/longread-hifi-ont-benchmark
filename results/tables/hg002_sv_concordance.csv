@@ -1,0 +1,5 @@
+sample,platform,caller,del_count,ins_count,other_count,total_svs,truvari_precision_vs_hifi_sniffles2,truvari_recall_vs_hifi_sniffles2,truvari_f1_vs_hifi_sniffles2
+HG002_hifi,PacBio HiFi,sniffles2,19,36,2,57,,,
+HG002_hifi,PacBio HiFi,cutesv,18,31,3,52,,,
+HG002_ont,ONT R10.4.1,sniffles2,18,35,1,54,,,
+HG002_ont,ONT R10.4.1,cutesv,18,38,2,58,,,
