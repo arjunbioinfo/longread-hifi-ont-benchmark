@@ -12,7 +12,7 @@ rule truvari_sv_benchmark:
         outdir="work/benchmark/truvari/{sample}_{caller}",
         refdist=config["params"]["truvari"]["refdist"],
         pctsize=config["params"]["truvari"]["pctsize"],
-        pctsim=config["params"]["truvari"]["pctsim"],
+        pctseq=config["params"]["truvari"]["pctseq"],
         sizemin=config["params"]["truvari"]["sizemin"],
         sizemax=config["params"]["truvari"]["sizemax"],
     conda:
@@ -30,7 +30,7 @@ rule truvari_sv_benchmark:
             --passonly \
             --refdist {params.refdist} \
             --pctsize {params.pctsize} \
-            --pctsim {params.pctsim} \
+            --pctseq {params.pctseq} \
             --sizemin {params.sizemin} \
             --sizemax {params.sizemax} \
             -o {params.outdir} &> {log}

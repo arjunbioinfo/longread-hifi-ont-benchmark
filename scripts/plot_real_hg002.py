@@ -31,10 +31,11 @@ def parse_samtools_stats(path: Path) -> dict[str, float]:
 
 def parse_mosdepth_mean(path: Path, chrom: str) -> float:
     df = pd.read_csv(path, sep="\t")
-    row = df[df["chrom"] == chrom]
-    if row.empty:
-        row = df[df["chrom"] == "total"]
-    return float(row["mean"].iloc[0]) if not row.empty else 0.0
+    for target in (f"{chrom}_region", "total_region", chrom, "total"):
+        row = df[df["chrom"] == target]
+        if not row.empty:
+            return float(row["mean"].iloc[0])
+    return 0.0
 
 
 def count_sv_types(vcf_path: Path) -> dict[str, int]:
@@ -47,8 +48,7 @@ def count_sv_types(vcf_path: Path) -> dict[str, int]:
             fields = line.split("\t")
             if len(fields) < 8:
                 continue
-            flt = fields[6]
-            if flt not in ("PASS", "."):
+            if fields[6] not in ("PASS", "."):
                 continue
             info = fields[7]
             svtype = "OTHER"
@@ -67,7 +67,7 @@ def load_cpg_bedmethyl(path: Path, min_cov: int) -> pd.DataFrame:
         return pd.DataFrame(columns=["chrom", "start", "pct_mod"])
     cols = ["chrom", "start", "end", "mod", "score", "strand", "tstart", "tend", "rgb", "cov", "pct_mod"]
     df = pd.read_csv(path, sep="\t", header=None, usecols=range(11), names=cols)
-    df = df[df["cov"] >= min_cov][["chrom", "start", "pct_mod"]].copy()
+    df = df[(df["mod"] == "m") & (df["cov"] >= min_cov)][["chrom", "start", "pct_mod"]].copy()
     return df
 
 
@@ -85,7 +85,7 @@ def main() -> None:
     tables_dir.mkdir(parents=True, exist_ok=True)
     figures_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. QC Summary Table
+    # 1. QC Summary Table (in-region depth from mosdepth --by region.bed)
     qc_rows = []
     for sample, label in (("HG002_hifi", "PacBio HiFi"), ("HG002_ont", "ONT R10.4.1")):
         st = parse_samtools_stats(args.work_dir / "qc" / f"{sample}.samtools.stats.txt")
@@ -113,7 +113,9 @@ def main() -> None:
             c = count_sv_types(vcf) if vcf.exists() else {"DEL": 0, "INS": 0, "OTHER": 0, "TOTAL": 0}
             truvari_json = args.work_dir / "truvari" / f"{sample}_{caller}_vs_hifi_sniffles2" / "summary.json"
             prec = rec = f1 = float("nan")
-            if truvari_json.exists():
+            if sample == "HG002_hifi" and caller == "sniffles2":
+                prec = rec = f1 = 1.0
+            elif truvari_json.exists():
                 td = json.loads(truvari_json.read_text())
                 prec = round(float(td.get("precision", 0.0)), 4)
                 rec = round(float(td.get("recall", 0.0)), 4)
@@ -134,6 +136,7 @@ def main() -> None:
             )
     sv_df = pd.DataFrame(sv_rows)
     sv_df.to_csv(tables_dir / "hg002_sv_concordance.csv", index=False)
+    sv_df.to_csv(tables_dir / "benchmark_summary.csv", index=False)
 
     # 3. Native 5mC CpG Methylation Concordance
     hifi_meth = load_cpg_bedmethyl(args.work_dir / "meth" / "HG002_hifi.cpg_5mc.bedMethyl", args.min_cov)
@@ -155,6 +158,8 @@ def main() -> None:
             {
                 "region": args.region,
                 "min_coverage": args.min_cov,
+                "n_hifi_cpgs": len(hifi_meth),
+                "n_ont_cpgs": len(ont_meth),
                 "n_shared_cpgs": len(merged_meth),
                 "pearson_r": round(r_val, 4) if not np.isnan(r_val) else None,
                 "rmse_pct": round(rmse_val, 2) if not np.isnan(rmse_val) else None,
@@ -163,23 +168,20 @@ def main() -> None:
     )
     meth_summary.to_csv(tables_dir / "hg002_cpg_methylation.csv", index=False)
 
-    # Also write unified benchmark_summary.csv for README compatibility
-    sv_df.to_csv(tables_dir / "benchmark_summary.csv", index=False)
-
     # 4. Three-Panel Publication Figure
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.6), dpi=180)
+    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=180)
     palette = {"PacBio HiFi": "#1f77b4", "ONT R10.4.1": "#ff7f0e"}
 
-    # Panel A: Read Length & Quality
+    # Panel A: Read Length, Base Quality & In-Region Depth
     ax = axes[0]
     platforms = qc_df["platform"].tolist()
     x = np.arange(len(platforms))
-    bars = ax.bar(x, qc_df["avg_read_length_bp"] / 1000.0, color=[palette[p] for p in platforms], width=0.55)
+    bars = ax.bar(x, qc_df["avg_read_length_bp"] / 1000.0, color=[palette[p] for p in platforms], width=0.52)
     for bar, (_, row) in zip(bars, qc_df.iterrows()):
         h = bar.get_height()
         ax.text(
             bar.get_x() + bar.get_width() / 2,
-            h + 0.3,
+            h + 0.4,
             f"{h:.1f} kb\n(Q{row['avg_base_quality']:.1f}, {row['mean_depth_x']:.1f}×)",
             ha="center",
             va="bottom",
@@ -188,11 +190,11 @@ def main() -> None:
     ax.set_xticks(x)
     ax.set_xticklabels(platforms)
     ax.set_ylabel("Mean Read Length (kb)")
-    ax.set_ylim(0, max(qc_df["avg_read_length_bp"].max() / 1000.0 * 1.35, 5.0))
-    ax.set_title("A. Read Length, Quality & Depth")
+    ax.set_ylim(0, max(qc_df["avg_read_length_bp"].max() / 1000.0 * 1.38, 5.0))
+    ax.set_title("A. Read Length, Quality & In-Region Depth")
     ax.spines[["top", "right"]].set_visible(False)
 
-    # Panel B: Structural Variants (DEL & INS) by Platform + Caller
+    # Panel B: Structural Variants (DEL & INS) + Truvari F1
     ax = axes[1]
     labels = [f"{r['platform']}\n({r['caller']})" for _, r in sv_df.iterrows()]
     xb = np.arange(len(labels))
@@ -200,19 +202,24 @@ def main() -> None:
     ax.bar(xb, sv_df["ins_count"], bottom=sv_df["del_count"], label="INS", color="#e07a5f", width=0.55)
     for idx, row in sv_df.iterrows():
         tot = row["del_count"] + row["ins_count"]
-        f1_txt = f"\nF1={row['truvari_f1_vs_hifi_sniffles2']:.2f}" if pd.notna(row["truvari_f1_vs_hifi_sniffles2"]) else ""
+        if idx == 0:
+            f1_txt = "\n(ref set)"
+        elif pd.notna(row["truvari_f1_vs_hifi_sniffles2"]):
+            f1_txt = f"\nF1={row['truvari_f1_vs_hifi_sniffles2']:.3f}"
+        else:
+            f1_txt = ""
         ax.text(idx, tot + max(tot * 0.03, 1), f"{tot}{f1_txt}", ha="center", va="bottom", fontsize=8)
     ax.set_xticks(xb)
     ax.set_xticklabels(labels, fontsize=8)
     ax.set_ylabel("PASS SVs (≥50 bp)")
-    ax.set_ylim(0, max((sv_df["del_count"] + sv_df["ins_count"]).max() * 1.28, 10))
-    ax.set_title("B. Structural Variants & Truvari F1")
+    ax.set_ylim(0, max((sv_df["del_count"] + sv_df["ins_count"]).max() * 1.32, 10))
+    ax.set_title("B. Structural Variants & Truvari Concordance")
     ax.legend(frameon=False, loc="upper right")
     ax.spines[["top", "right"]].set_visible(False)
 
-    # Panel C: Native 5mC CpG Methylation Scatter / Hexbin
+    # Panel C: Native 5mC CpG Methylation (Cross-platform Hexbin OR Single-Platform Bimodal Profile)
     ax = axes[2]
-    if len(merged_meth) >= 5:
+    if len(merged_meth) >= 10:
         hb = ax.hexbin(
             merged_meth["hifi_pct"],
             merged_meth["ont_pct"],
@@ -232,13 +239,33 @@ def main() -> None:
             fontsize=8.5,
             bbox={"boxstyle": "round,pad=0.3", "facecolor": "white", "alpha": 0.85, "edgecolor": "#ccc"},
         )
+        ax.set_xlim(0, 100)
+        ax.set_ylim(0, 100)
+        ax.set_xlabel("PacBio HiFi 5mC (%)")
+        ax.set_ylabel("ONT R10.4.1 5mC (%)")
+        ax.set_title("C. Native 5mC CpG Concordance")
+    elif len(ont_meth) >= 10 or len(hifi_meth) >= 10:
+        active_df = ont_meth if len(ont_meth) >= len(hifi_meth) else hifi_meth
+        active_label = "ONT R10.4.1" if len(ont_meth) >= len(hifi_meth) else "PacBio HiFi"
+        ax.hist(active_df["pct_mod"], bins=25, range=(0, 100), color=palette[active_label], edgecolor="white", alpha=0.88)
+        hypo = float((active_df["pct_mod"] < 20).mean() * 100)
+        hyper = float((active_df["pct_mod"] > 80).mean() * 100)
+        ax.text(
+            0.04,
+            0.94,
+            f"{active_label} native 5mC\nn = {len(active_df):,} CpGs (≥{args.min_cov}×)\n<20% (hypo): {hypo:.1f}%\n>80% (hyper): {hyper:.1f}%",
+            transform=ax.transAxes,
+            va="top",
+            fontsize=8.5,
+            bbox={"boxstyle": "round,pad=0.3", "facecolor": "white", "alpha": 0.85, "edgecolor": "#ccc"},
+        )
+        ax.set_xlim(0, 100)
+        ax.set_xlabel("CpG 5mC Methylation (%)")
+        ax.set_ylabel("CpG Site Count")
+        ax.set_title(f"C. Native 5mC Profile ({active_label})")
     else:
-        ax.text(0.5, 0.5, "Insufficient shared 5mC CpGs\nwith MM/ML tags in slice", ha="center", va="center")
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 100)
-    ax.set_xlabel("PacBio HiFi 5mC (%)")
-    ax.set_ylabel("ONT R10.4.1 5mC (%)")
-    ax.set_title("C. Native 5mC CpG Methylation")
+        ax.text(0.5, 0.5, "No 5mC MM/ML tags detected", ha="center", va="center")
+        ax.set_title("C. Native 5mC Methylation")
     ax.spines[["top", "right"]].set_visible(False)
 
     fig.suptitle(f"GIAB HG002 Real Data Benchmark ({args.region}) — PacBio HiFi vs. ONT R10.4.1", fontsize=12.5, fontweight="bold")

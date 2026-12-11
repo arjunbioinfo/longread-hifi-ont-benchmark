@@ -27,7 +27,7 @@ params:
   truvari:
     refdist: 1000
     pctsize: 0.7
-    pctsim: 0.7
+    pctseq: 0.7
     sizemin: 50
     sizemax: 50000
   methylation:

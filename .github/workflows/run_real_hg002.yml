@@ -62,7 +62,7 @@ jobs:
           HIFI_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data/AshkenazimTrio/HG002_NA24385_son/PacBio_HiFi-Revio_20231031/HG002_PacBio-HiFi-Revio_20231031_48x_GRCh38-GIABv3.bam"
           ONT_URL="https://ont-open-data.s3.amazonaws.com/giab_2023.05/analysis/hg002/sup/PAO83395.pass.cram"
 
-          echo "==> Downloading GRCh38 reference for CRAM decoding & chr20 extraction"
+          echo "==> Downloading GRCh38 reference for CRAM decoding"
           curl -fL -o data/ref/GRCh38_no_alt.fa.gz "${REF_URL}"
           samtools faidx data/ref/GRCh38_no_alt.fa.gz
 
@@ -82,16 +82,21 @@ jobs:
           REGION: ${{ inputs.region }}
         run: |
           CHROM="${REGION%%:*}"
-          echo "==> Preparing full GRCh38 FASTA (all contigs for BND/TRA mate lookups)"
+          COORDS="${REGION#*:}"
+          START="${COORDS%-*}"
+          END="${COORDS#*-}"
+          printf "%s\t%s\t%s\n" "${CHROM}" "${START}" "${END}" > work/qc/region.bed
+
+          echo "==> Preparing full GRCh38 FASTA"
           gzip -dc data/ref/GRCh38_no_alt.fa.gz > data/ref/GRCh38_no_alt.fa
           samtools faidx data/ref/GRCh38_no_alt.fa
           REF="data/ref/GRCh38_no_alt.fa"
 
           for SAMPLE in HG002_hifi HG002_ont; do
             BAM="data/reads/${SAMPLE}.bam"
-            echo "==> QC & coverage: ${SAMPLE}"
+            echo "==> QC & in-region coverage: ${SAMPLE}"
             samtools stats -@ 4 "${BAM}" > "work/qc/${SAMPLE}.samtools.stats.txt"
-            mosdepth -t 4 --no-per-base --fast-mode "work/qc/${SAMPLE}" "${BAM}"
+            mosdepth -t 4 --no-per-base --fast-mode --by work/qc/region.bed "work/qc/${SAMPLE}" "${BAM}"
 
             echo "==> Sniffles2 SV calling: ${SAMPLE}"
             sniffles --input "${BAM}" \
@@ -105,7 +110,6 @@ jobs:
 
             echo "==> cuteSV SV calling: ${SAMPLE}"
             mkdir -p "work/sv/tmp_${SAMPLE}"
-            # Keep only @SQ and SA:Z entries on contigs present in GRCh38_no_alt.fa.fai
             samtools view -@ 4 -h "${BAM}" \
               | python3 scripts/filter_bam_contigs.py --fai data/ref/GRCh38_no_alt.fa.fai \
               | samtools view -@ 4 -b -o "work/sv/tmp_${SAMPLE}/clean.bam" -
@@ -124,8 +128,9 @@ jobs:
             tabix -f -p vcf "work/sv/${SAMPLE}_cutesv.vcf.gz"
 
             echo "==> Native 5mC CpG pileup (modkit): ${SAMPLE}"
-            modkit pileup --cpg --ref "${REF}" --combine-strands --threads 4 \
+            modkit pileup --preset traditional --ref "${REF}" --threads 4 \
               --region "${REGION}" "${BAM}" "work/meth/${SAMPLE}.cpg_5mc.bedMethyl" || true
+            wc -l "work/meth/${SAMPLE}.cpg_5mc.bedMethyl" || true
           done
 
           echo "==> Cross-platform & cross-caller Truvari SV concordance vs. HiFi Sniffles2"
@@ -135,9 +140,10 @@ jobs:
               -b work/sv/HG002_hifi_sniffles2.vcf.gz \
               -c "work/sv/${PAIR}.vcf.gz" \
               -f "${REF}" \
-              --passonly --refdist 1000 --pctsize 0.7 --pctsim 0 \
+              --passonly --refdist 1000 --pctsize 0.7 --pctseq 0.7 \
               --sizemin 50 --sizemax 50000 \
-              -o "work/truvari/${PAIR}_vs_hifi_sniffles2" || true
+              -o "work/truvari/${PAIR}_vs_hifi_sniffles2"
+            cat "work/truvari/${PAIR}_vs_hifi_sniffles2/summary.json"
           done
 
       - name: Generate real HG002 summary tables and figure
