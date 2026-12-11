@@ -105,12 +105,38 @@ jobs:
 
             echo "==> cuteSV SV calling: ${SAMPLE}"
             mkdir -p "work/sv/tmp_${SAMPLE}"
+            # Keep only SA:Z split-alignment entries on contigs present in GRCh38_no_alt.fa.fai
+            # (GIABv3 HiFi BAMs include custom decoy contigs like KMT2C_chr14_* in SA tags)
+            samtools view -@ 4 -h "${BAM}" | python3 -c '
+import sys
+valid = {ln.split("\t")[0] for ln in open("data/ref/GRCh38_no_alt.fa.fai")}
+for line in sys.stdin:
+    if line.startswith("@"):
+        if line.startswith("@SQ\t"):
+            sn = next((f[3:] for f in line.rstrip().split("\t")[1:] if f.startswith("SN:")), "")
+            if sn not in valid:
+                continue
+        sys.stdout.write(line)
+        continue
+    parts = line.rstrip("\n").split("\t")
+    new_tags = []
+    for t in parts[11:]:
+        if t.startswith("SA:Z:"):
+            entries = [e for e in t[5:].split(";") if e and e.split(",")[0] in valid]
+            if entries:
+                new_tags.append("SA:Z:" + ";".join(entries) + ";")
+        else:
+            new_tags.append(t)
+    sys.stdout.write("\t".join(parts[:11] + new_tags) + "\n")
+' | samtools view -@ 4 -b -o "work/sv/tmp_${SAMPLE}/clean.bam" -
+            samtools index -@ 4 "work/sv/tmp_${SAMPLE}/clean.bam"
+
             if [[ "${SAMPLE}" == "HG002_hifi" ]]; then
               EXTRA="--max_cluster_bias_INS 1000 --diff_ratio_merging_INS 0.9 --max_cluster_bias_DEL 1000 --diff_ratio_merging_DEL 0.5"
             else
               EXTRA="--max_cluster_bias_INS 100 --diff_ratio_merging_INS 0.3 --max_cluster_bias_DEL 100 --diff_ratio_merging_DEL 0.3"
             fi
-            cuteSV "${BAM}" "${REF}" "work/sv/tmp_${SAMPLE}/raw.vcf" "work/sv/tmp_${SAMPLE}" \
+            cuteSV "work/sv/tmp_${SAMPLE}/clean.bam" "${REF}" "work/sv/tmp_${SAMPLE}/raw.vcf" "work/sv/tmp_${SAMPLE}" \
               --threads 4 --min_size 50 --genotype ${EXTRA}
             bcftools sort -Oz -o "work/sv/${SAMPLE}_cutesv.raw.vcf.gz" "work/sv/tmp_${SAMPLE}/raw.vcf"
             tabix -f -p vcf "work/sv/${SAMPLE}_cutesv.raw.vcf.gz"
