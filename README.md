@@ -6,11 +6,11 @@ A reproducible **Snakemake** workflow for end-to-end analysis and cross-platform
 
 The workflow targets **GRCh38 chromosome 20** and the **273 Challenging Medically Relevant Genes (CMRG)** so the full pipeline stays practical to run while benchmarking directly against GIAB ground truth:
 
-1. **Read & Alignment QC**: Read-length distribution, base quality, mapping rate, and coverage uniformity (`NanoPlot`, `minimap2`, `samtools stats`, `mosdepth`).
+1. **Read & Alignment QC**: Read-length distribution, base quality, mapping rate, and in-region depth (`NanoPlot`, `minimap2`, `samtools stats`, `mosdepth`).
 2. **Small Variant Calling & Haplotype Phasing**: Platform-specific `Clair3` models followed by `WhatsHap` phasing and BAM haplotagging (`HP`/`PS` tags).
 3. **Structural Variant (SV) Discovery**: Multi-caller SV detection (`Sniffles2` and `cuteSV`) on long-read alignments (`>= 50 bp`).
-4. **Native 5mC DNA Methylation**: CpG methylation pileups from native long-read `MM`/`ML` tags via `modkit` with cross-platform Pearson correlation and RMSE.
-5. **Ground-Truth Benchmarking**: `Truvari bench` (GIAB CMRG SV v1.00 / cross-platform concordance) and `hap.py` with `vcfeval` (GIAB v4.2.1 small variants), summarized into tables and multi-panel figures.
+4. **Native 5mC DNA Methylation**: CpG methylation pileups from native long-read `MM`/`ML` tags via `modkit` with cross-platform Pearson correlation and RMSE (when `MM`/`ML` tags are present in input modBAMs).
+5. **Ground-Truth Benchmarking**: `Truvari bench` (`--refdist 1000 --pctsize 0.7 --pctseq 0.7`) and `hap.py` with `vcfeval` (GIAB v4.2.1 small variants), summarized into tables and multi-panel figures.
 
 ## Observed Results (Real GIAB HG002 — `chr20:10000000-20000000`)
 
@@ -18,19 +18,21 @@ Generated directly from public NCBI GIAB PacBio HiFi Revio and AWS ONT Open Data
 
 ### Platform Read & Alignment QC (`results/tables/hg002_platform_qc.csv`)
 
-| Platform | Mapped Reads | Mean Read Length | Max Read Length | Mean Base Quality | In-Region Depth (~10 Mb) |
+| Platform | Mapped Reads | Mean Read Length | Max Read Length | Mean Base Quality | Mean In-Region Depth |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **PacBio HiFi (Revio)** | 30,960 | 16.7 kb | 40.4 kb | Q37.7 | ~51.8× |
-| **ONT R10.4.1 (SUP)** | 27,005 | 19.9 kb | 838.2 kb | Q36.2 | ~53.8× |
+| **PacBio HiFi (Revio)** | 30,960 | 16.7 kb | 40.4 kb | Q37.7 | 51.69× |
+| **ONT R10.4.1 (SUP)** | 27,005 | 19.9 kb | 838.2 kb | Q36.2 | 53.41× |
 
-### Structural Variant Calls >= 50 bp (`results/tables/hg002_sv_concordance.csv`)
+### Structural Variant Calls & Truvari Concordance (`results/tables/hg002_sv_concordance.csv`)
 
-| Platform | SV Caller | Deletions (DEL) | Insertions (INS) | Other SVs | Total PASS SVs |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **PacBio HiFi** | `Sniffles2` | 19 | 36 | 2 | **57** |
-| **PacBio HiFi** | `cuteSV` | 18 | 31 | 3 | **52** |
-| **ONT R10.4.1** | `Sniffles2` | 18 | 35 | 1 | **54** |
-| **ONT R10.4.1** | `cuteSV` | 18 | 38 | 2 | **58** |
+Evaluated with `truvari bench --passonly --refdist 1000 --pctsize 0.7 --pctseq 0.7 --sizemin 50 --sizemax 50000` against PacBio HiFi `Sniffles2` as the cross-platform reference set:
+
+| Platform | SV Caller | DEL | INS | Other | Total SVs | Precision | Recall | F1 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **PacBio HiFi** | `Sniffles2` | 19 | 36 | 2 | **57** | 1.0000 *(ref)* | 1.0000 *(ref)* | **1.0000** |
+| **ONT R10.4.1** | `Sniffles2` | 18 | 35 | 1 | **54** | 0.9630 | 0.9123 | **0.9369** |
+| **PacBio HiFi** | `cuteSV` | 18 | 31 | 3 | **52** | 0.9808 | 0.8947 | **0.9358** |
+| **ONT R10.4.1** | `cuteSV` | 18 | 38 | 2 | **58** | 0.9138 | 0.9298 | **0.9217** |
 
 ![PacBio HiFi vs. ONT R10.4.1 Benchmark Overview](results/figures/platform_benchmark_overview.png)
 

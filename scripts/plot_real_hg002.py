@@ -73,7 +73,8 @@ def load_cpg_bedmethyl(path: Path, min_cov: int) -> pd.DataFrame:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--work-dir", type=Path, required=True)
+    parser.add_argument("--work-dir", type=Path, default=None)
+    parser.add_argument("--from-tables", type=Path, default=None, help="Re-render figure directly from existing results/tables CSVs.")
     parser.add_argument("--outdir", type=Path, default=Path("results"))
     parser.add_argument("--region", type=str, default="chr20:10000000-20000000")
     parser.add_argument("--min-cov", type=int, default=10)
@@ -85,88 +86,98 @@ def main() -> None:
     tables_dir.mkdir(parents=True, exist_ok=True)
     figures_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. QC Summary Table (in-region depth from mosdepth --by region.bed)
-    qc_rows = []
-    for sample, label in (("HG002_hifi", "PacBio HiFi"), ("HG002_ont", "ONT R10.4.1")):
-        st = parse_samtools_stats(args.work_dir / "qc" / f"{sample}.samtools.stats.txt")
-        depth = parse_mosdepth_mean(args.work_dir / "qc" / f"{sample}.mosdepth.summary.txt", chrom)
-        qc_rows.append(
-            {
-                "sample": sample,
-                "platform": label,
-                "region": args.region,
-                "reads_mapped": int(st.get("reads mapped", 0)),
-                "avg_read_length_bp": round(st.get("average length", 0.0), 1),
-                "max_read_length_bp": int(st.get("maximum length", 0)),
-                "avg_base_quality": round(st.get("average quality", 0.0), 1),
-                "mean_depth_x": round(depth, 2),
-            }
-        )
-    qc_df = pd.DataFrame(qc_rows)
-    qc_df.to_csv(tables_dir / "hg002_platform_qc.csv", index=False)
-
-    # 2. Structural Variant Counts + Truvari Concordance
-    sv_rows = []
-    for sample, label in (("HG002_hifi", "PacBio HiFi"), ("HG002_ont", "ONT R10.4.1")):
-        for caller in ("sniffles2", "cutesv"):
-            vcf = args.work_dir / "sv" / f"{sample}_{caller}.vcf.gz"
-            c = count_sv_types(vcf) if vcf.exists() else {"DEL": 0, "INS": 0, "OTHER": 0, "TOTAL": 0}
-            truvari_json = args.work_dir / "truvari" / f"{sample}_{caller}_vs_hifi_sniffles2" / "summary.json"
-            prec = rec = f1 = float("nan")
-            if sample == "HG002_hifi" and caller == "sniffles2":
-                prec = rec = f1 = 1.0
-            elif truvari_json.exists():
-                td = json.loads(truvari_json.read_text())
-                prec = round(float(td.get("precision", 0.0)), 4)
-                rec = round(float(td.get("recall", 0.0)), 4)
-                f1 = round(float(td.get("f1", 0.0)), 4)
-            sv_rows.append(
+    if args.from_tables is not None:
+        qc_df = pd.read_csv(args.from_tables / "hg002_platform_qc.csv")
+        sv_df = pd.read_csv(args.from_tables / "hg002_sv_concordance.csv")
+        hifi_meth = pd.DataFrame(columns=["chrom", "start", "pct_mod"])
+        ont_meth = pd.DataFrame(columns=["chrom", "start", "pct_mod"])
+        merged_meth = pd.DataFrame(columns=["chrom", "start", "hifi_pct", "ont_pct"])
+        r_val, rmse_val = float("nan"), float("nan")
+    else:
+        if args.work_dir is None:
+            raise SystemExit("Provide either --work-dir or --from-tables")
+        # 1. QC Summary Table (in-region depth from mosdepth --by region.bed)
+        qc_rows = []
+        for sample, label in (("HG002_hifi", "PacBio HiFi"), ("HG002_ont", "ONT R10.4.1")):
+            st = parse_samtools_stats(args.work_dir / "qc" / f"{sample}.samtools.stats.txt")
+            depth = parse_mosdepth_mean(args.work_dir / "qc" / f"{sample}.mosdepth.summary.txt", chrom)
+            qc_rows.append(
                 {
                     "sample": sample,
                     "platform": label,
-                    "caller": caller,
-                    "del_count": c["DEL"],
-                    "ins_count": c["INS"],
-                    "other_count": c["OTHER"],
-                    "total_svs": c["TOTAL"],
-                    "truvari_precision_vs_hifi_sniffles2": prec,
-                    "truvari_recall_vs_hifi_sniffles2": rec,
-                    "truvari_f1_vs_hifi_sniffles2": f1,
+                    "region": args.region,
+                    "reads_mapped": int(st.get("reads mapped", 0)),
+                    "avg_read_length_bp": round(st.get("average length", 0.0), 1),
+                    "max_read_length_bp": int(st.get("maximum length", 0)),
+                    "avg_base_quality": round(st.get("average quality", 0.0), 1),
+                    "mean_depth_x": round(depth, 2),
                 }
             )
-    sv_df = pd.DataFrame(sv_rows)
-    sv_df.to_csv(tables_dir / "hg002_sv_concordance.csv", index=False)
-    sv_df.to_csv(tables_dir / "benchmark_summary.csv", index=False)
+        qc_df = pd.DataFrame(qc_rows)
+        qc_df.to_csv(tables_dir / "hg002_platform_qc.csv", index=False)
 
-    # 3. Native 5mC CpG Methylation Concordance
-    hifi_meth = load_cpg_bedmethyl(args.work_dir / "meth" / "HG002_hifi.cpg_5mc.bedMethyl", args.min_cov)
-    ont_meth = load_cpg_bedmethyl(args.work_dir / "meth" / "HG002_ont.cpg_5mc.bedMethyl", args.min_cov)
-    merged_meth = pd.merge(
-        hifi_meth.rename(columns={"pct_mod": "hifi_pct"}),
-        ont_meth.rename(columns={"pct_mod": "ont_pct"}),
-        on=["chrom", "start"],
-        how="inner",
-    )
-    if len(merged_meth) > 1:
-        r_val = float(merged_meth["hifi_pct"].corr(merged_meth["ont_pct"]))
-        rmse_val = float(np.sqrt(np.mean((merged_meth["hifi_pct"] - merged_meth["ont_pct"]) ** 2)))
-    else:
-        r_val, rmse_val = float("nan"), float("nan")
+        # 2. Structural Variant Counts + Truvari Concordance
+        sv_rows = []
+        for sample, label in (("HG002_hifi", "PacBio HiFi"), ("HG002_ont", "ONT R10.4.1")):
+            for caller in ("sniffles2", "cutesv"):
+                vcf = args.work_dir / "sv" / f"{sample}_{caller}.vcf.gz"
+                c = count_sv_types(vcf) if vcf.exists() else {"DEL": 0, "INS": 0, "OTHER": 0, "TOTAL": 0}
+                truvari_json = args.work_dir / "truvari" / f"{sample}_{caller}_vs_hifi_sniffles2" / "summary.json"
+                prec = rec = f1 = float("nan")
+                if sample == "HG002_hifi" and caller == "sniffles2":
+                    prec = rec = f1 = 1.0
+                elif truvari_json.exists():
+                    td = json.loads(truvari_json.read_text())
+                    prec = round(float(td.get("precision", 0.0)), 4)
+                    rec = round(float(td.get("recall", 0.0)), 4)
+                    f1 = round(float(td.get("f1", 0.0)), 4)
+                sv_rows.append(
+                    {
+                        "sample": sample,
+                        "platform": label,
+                        "caller": caller,
+                        "del_count": c["DEL"],
+                        "ins_count": c["INS"],
+                        "other_count": c["OTHER"],
+                        "total_svs": c["TOTAL"],
+                        "truvari_precision_vs_hifi_sniffles2": prec,
+                        "truvari_recall_vs_hifi_sniffles2": rec,
+                        "truvari_f1_vs_hifi_sniffles2": f1,
+                    }
+                )
+        sv_df = pd.DataFrame(sv_rows)
+        sv_df.to_csv(tables_dir / "hg002_sv_concordance.csv", index=False)
+        sv_df.to_csv(tables_dir / "benchmark_summary.csv", index=False)
 
-    meth_summary = pd.DataFrame(
-        [
-            {
-                "region": args.region,
-                "min_coverage": args.min_cov,
-                "n_hifi_cpgs": len(hifi_meth),
-                "n_ont_cpgs": len(ont_meth),
-                "n_shared_cpgs": len(merged_meth),
-                "pearson_r": round(r_val, 4) if not np.isnan(r_val) else None,
-                "rmse_pct": round(rmse_val, 2) if not np.isnan(rmse_val) else None,
-            }
-        ]
-    )
-    meth_summary.to_csv(tables_dir / "hg002_cpg_methylation.csv", index=False)
+        # 3. Native 5mC CpG Methylation Concordance
+        hifi_meth = load_cpg_bedmethyl(args.work_dir / "meth" / "HG002_hifi.cpg_5mc.bedMethyl", args.min_cov)
+        ont_meth = load_cpg_bedmethyl(args.work_dir / "meth" / "HG002_ont.cpg_5mc.bedMethyl", args.min_cov)
+        merged_meth = pd.merge(
+            hifi_meth.rename(columns={"pct_mod": "hifi_pct"}),
+            ont_meth.rename(columns={"pct_mod": "ont_pct"}),
+            on=["chrom", "start"],
+            how="inner",
+        )
+        if len(merged_meth) > 1:
+            r_val = float(merged_meth["hifi_pct"].corr(merged_meth["ont_pct"]))
+            rmse_val = float(np.sqrt(np.mean((merged_meth["hifi_pct"] - merged_meth["ont_pct"]) ** 2)))
+        else:
+            r_val, rmse_val = float("nan"), float("nan")
+
+        meth_summary = pd.DataFrame(
+            [
+                {
+                    "region": args.region,
+                    "min_coverage": args.min_cov,
+                    "n_hifi_cpgs": len(hifi_meth),
+                    "n_ont_cpgs": len(ont_meth),
+                    "n_shared_cpgs": len(merged_meth),
+                    "pearson_r": round(r_val, 4) if not np.isnan(r_val) else None,
+                    "rmse_pct": round(rmse_val, 2) if not np.isnan(rmse_val) else None,
+                }
+            ]
+        )
+        meth_summary.to_csv(tables_dir / "hg002_cpg_methylation.csv", index=False)
 
     # 4. Three-Panel Publication Figure
     fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=180)
@@ -264,8 +275,21 @@ def main() -> None:
         ax.set_ylabel("CpG Site Count")
         ax.set_title(f"C. Native 5mC Profile ({active_label})")
     else:
-        ax.text(0.5, 0.5, "No 5mC MM/ML tags detected", ha="center", va="center")
-        ax.set_title("C. Native 5mC Methylation")
+        # Plot real Truvari Precision, Recall, and F1 comparison across callsets
+        comp = sv_df.iloc[1:].reset_index(drop=True)
+        xc = np.arange(len(comp))
+        w = 0.25
+        ax.bar(xc - w, comp["truvari_precision_vs_hifi_sniffles2"], width=w, label="Precision", color="#1f77b4")
+        ax.bar(xc, comp["truvari_recall_vs_hifi_sniffles2"], width=w, label="Recall", color="#ff7f0e")
+        ax.bar(xc + w, comp["truvari_f1_vs_hifi_sniffles2"], width=w, label="F1", color="#2ca02c")
+        for i, row in comp.iterrows():
+            ax.text(i + w, row["truvari_f1_vs_hifi_sniffles2"] + 0.008, f"{row['truvari_f1_vs_hifi_sniffles2']:.3f}", ha="center", va="bottom", fontsize=8)
+        ax.set_xticks(xc)
+        ax.set_xticklabels([f"{r['platform']}\n({r['caller']})" for _, r in comp.iterrows()], fontsize=8)
+        ax.set_ylim(0.80, 1.03)
+        ax.set_ylabel("Truvari Score (vs. HiFi Sniffles2)")
+        ax.set_title("C. Cross-Platform SV Precision / Recall / F1")
+        ax.legend(frameon=False, loc="lower right")
     ax.spines[["top", "right"]].set_visible(False)
 
     fig.suptitle(f"GIAB HG002 Real Data Benchmark ({args.region}) — PacBio HiFi vs. ONT R10.4.1", fontsize=12.5, fontweight="bold")
