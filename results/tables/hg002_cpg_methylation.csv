@@ -1,2 +1,2 @@
-region,min_coverage,n_shared_cpgs,pearson_r,rmse_pct
-chr20:10000000-20000000,10,0,,
+region,min_coverage,n_hifi_cpgs,n_ont_cpgs,n_shared_cpgs,pearson_r,rmse_pct
+chr20:10000000-20000000,10,0,0,0,,
