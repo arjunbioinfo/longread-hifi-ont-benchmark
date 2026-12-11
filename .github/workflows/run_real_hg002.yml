@@ -82,8 +82,10 @@ jobs:
           REGION: ${{ inputs.region }}
         run: |
           CHROM="${REGION%%:*}"
-          samtools faidx data/ref/GRCh38_no_alt.fa.gz "${CHROM}" > data/ref/chrom.fa
-          samtools faidx data/ref/chrom.fa
+          echo "==> Preparing full GRCh38 FASTA (all contigs for BND/TRA mate lookups)"
+          gzip -dc data/ref/GRCh38_no_alt.fa.gz > data/ref/GRCh38_no_alt.fa
+          samtools faidx data/ref/GRCh38_no_alt.fa
+          REF="data/ref/GRCh38_no_alt.fa"
 
           for SAMPLE in HG002_hifi HG002_ont; do
             BAM="data/reads/${SAMPLE}.bam"
@@ -93,10 +95,12 @@ jobs:
 
             echo "==> Sniffles2 SV calling: ${SAMPLE}"
             sniffles --input "${BAM}" \
-              --vcf "work/sv/${SAMPLE}_sniffles2.vcf.gz" \
-              --reference data/ref/chrom.fa \
+              --vcf "work/sv/${SAMPLE}_sniffles2.raw.vcf.gz" \
+              --reference "${REF}" \
               --minsvlen 50 \
               --threads 4
+            tabix -f -p vcf "work/sv/${SAMPLE}_sniffles2.raw.vcf.gz"
+            bcftools view -r "${CHROM}" -Oz -o "work/sv/${SAMPLE}_sniffles2.vcf.gz" "work/sv/${SAMPLE}_sniffles2.raw.vcf.gz"
             tabix -f -p vcf "work/sv/${SAMPLE}_sniffles2.vcf.gz"
 
             echo "==> cuteSV SV calling: ${SAMPLE}"
@@ -106,13 +110,15 @@ jobs:
             else
               EXTRA="--max_cluster_bias_INS 100 --diff_ratio_merging_INS 0.3 --max_cluster_bias_DEL 100 --diff_ratio_merging_DEL 0.3"
             fi
-            cuteSV "${BAM}" data/ref/chrom.fa "work/sv/tmp_${SAMPLE}/raw.vcf" "work/sv/tmp_${SAMPLE}" \
+            cuteSV "${BAM}" "${REF}" "work/sv/tmp_${SAMPLE}/raw.vcf" "work/sv/tmp_${SAMPLE}" \
               --threads 4 --min_size 50 --genotype ${EXTRA}
-            bcftools sort -Oz -o "work/sv/${SAMPLE}_cutesv.vcf.gz" "work/sv/tmp_${SAMPLE}/raw.vcf"
+            bcftools sort -Oz -o "work/sv/${SAMPLE}_cutesv.raw.vcf.gz" "work/sv/tmp_${SAMPLE}/raw.vcf"
+            tabix -f -p vcf "work/sv/${SAMPLE}_cutesv.raw.vcf.gz"
+            bcftools view -r "${CHROM}" -Oz -o "work/sv/${SAMPLE}_cutesv.vcf.gz" "work/sv/${SAMPLE}_cutesv.raw.vcf.gz"
             tabix -f -p vcf "work/sv/${SAMPLE}_cutesv.vcf.gz"
 
             echo "==> Native 5mC CpG pileup (modkit): ${SAMPLE}"
-            modkit pileup --cpg --ref data/ref/chrom.fa --combine-strands --threads 4 \
+            modkit pileup --cpg --ref "${REF}" --combine-strands --threads 4 \
               --region "${REGION}" "${BAM}" "work/meth/${SAMPLE}.cpg_5mc.bedMethyl" || true
           done
 
@@ -122,7 +128,7 @@ jobs:
             truvari bench \
               -b work/sv/HG002_hifi_sniffles2.vcf.gz \
               -c "work/sv/${PAIR}.vcf.gz" \
-              -f data/ref/chrom.fa \
+              -f "${REF}" \
               --passonly --refdist 1000 --pctsize 0.7 --pctsim 0 \
               --sizemin 50 --sizemax 50000 \
               -o "work/truvari/${PAIR}_vs_hifi_sniffles2" || true
